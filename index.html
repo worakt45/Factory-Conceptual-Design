@@ -1,0 +1,626 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ระบบจำลองผังโรงงาน (ปรับสเกลอัตโนมัติ) | Interactive GMP Blueprint</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
+    <!-- Chosen Palette: Industrial Zones (Slate for Common, Blue/Green for Water, Purple/Pink for Chemical/Medical) -->
+    <!-- Application Structure Plan: SPA with Tab Navigation & Dynamic Real-time Grid Rescaling. Users can edit text dimensions (e.g., "6m x 4m"). JavaScript parses this, recalculates the square meters, updates the CSS grid-row/column-end dynamically (clamped to the building bounds), and syncs the changes live to the Chart.js visualization. -->
+    <!-- Visualization & Content Choices: 
+         1. Blueprint Map -> HTML/CSS Grid -> Interactive & Dynamic Scaling -> Justification: Re-renders grid-area live when text is edited, providing immediate visual feedback of space consumption without SVG.
+         2. Area Distribution -> Chart.js Doughnut Chart -> Synchronized -> Justification: Captures the updated 'area' data instantly to reflect structural edits.
+         3. Dynamic Detail Panel -> Contextual Info -> Goal: Inform -> Justification: Stays synced with the selected and potentially resized zone. -->
+    <!-- CONFIRMATION: NO SVG graphics used. NO Mermaid JS used. -->
+
+    <style>
+        body {
+            font-family: 'Prompt', sans-serif;
+            background-color: #f1f5f9; /* slate-100 */
+        }
+
+        /* STRICT CHART CONTAINER REQUIREMENTS */
+        .chart-container {
+            position: relative;
+            width: 100%;
+            max-width: 400px;
+            margin-left: auto;
+            margin-right: auto;
+            height: 280px;
+            max-height: 350px;
+        }
+        @media (min-width: 768px) {
+            .chart-container {
+                height: 320px;
+            }
+        }
+
+        /* INTERACTIVE HTML/CSS BLUEPRINT GRID */
+        .blueprint-grid {
+            display: grid;
+            grid-template-columns: repeat(20, minmax(0, 1fr));
+            grid-template-rows: repeat(10, minmax(0, 1fr));
+            gap: 4px;
+            aspect-ratio: 2 / 1;
+            background-color: #94a3b8; /* Wall colors */
+            border: 6px solid #475569;
+            padding: 6px;
+            border-radius: 8px;
+            position: relative;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+            width: 100%;
+            min-width: 650px;
+            transition: all 0.3s ease;
+        }
+
+        .blueprint-grid.mixed-layout {
+            background-color: #475569;
+        }
+
+        .zone {
+            background-color: #ffffff;
+            border-radius: 4px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            padding: 0.5rem;
+            cursor: pointer;
+            transition: background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
+            position: relative;
+            overflow: hidden;
+            border: 2px solid transparent;
+        }
+
+        .zone:hover {
+            filter: brightness(0.95);
+        }
+
+        .zone.active {
+            box-shadow: inset 0 0 0 4px rgba(0,0,0,0.2), 0 4px 6px -1px rgba(0,0,0,0.3);
+            filter: brightness(0.9);
+            z-index: 10;
+        }
+
+        /* Editable Text Styles */
+        .editable-text {
+            outline: none;
+            border-bottom: 1px dashed rgba(0,0,0,0.3);
+            transition: all 0.2s;
+            padding: 2px 4px;
+            border-radius: 2px;
+            cursor: text;
+            z-index: 25;
+            position: relative;
+            background-color: rgba(255,255,255,0.4);
+        }
+
+        .editable-text:focus {
+            background-color: rgba(255, 255, 255, 0.95);
+            border-bottom: 1px solid #2563eb;
+            box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2);
+        }
+
+        .zone-title {
+            font-size: clamp(0.7rem, 1.2vw, 1rem);
+            font-weight: 600;
+            line-height: 1.2;
+            margin-bottom: 2px;
+        }
+
+        .zone-scale {
+            font-size: clamp(0.6rem, 1vw, 0.85rem);
+            font-family: monospace;
+            font-weight: 500;
+            color: #475569;
+            margin-bottom: 2px;
+        }
+
+        .zone-sqm {
+            font-size: clamp(0.55rem, 0.9vw, 0.75rem);
+            opacity: 0.8;
+            pointer-events: none;
+            transition: all 0.2s ease;
+        }
+
+        /* Flow Arrows */
+        .flow-arrow {
+            position: absolute;
+            font-size: clamp(1rem, 2vw, 1.5rem);
+            font-weight: bold;
+            pointer-events: none;
+            opacity: 0.8;
+            text-shadow: 1px 1px 2px rgba(255,255,255,0.8);
+        }
+        .arrow-right { right: -10px; top: 50%; transform: translateY(-50%); z-index: 20; color: #ef4444; }
+        .arrow-down { bottom: -12px; left: 50%; transform: translateX(-50%); z-index: 20; color: #3b82f6; }
+
+        /* Custom Scrollbar */
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: #f1f1f1; border-radius: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+        /* Rulers */
+        .ruler-x {
+            display: flex;
+            justify-content: space-between;
+            padding-left: 2.5rem;
+            padding-right: 0;
+            margin-bottom: 4px;
+        }
+        .ruler-y {
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding-right: 8px;
+            margin-top: 6px;
+            margin-bottom: 6px;
+        }
+        .ruler-tick {
+            font-size: 0.65rem;
+            color: #64748b;
+            font-weight: 600;
+        }
+
+        /* Tab Buttons */
+        .tab-btn {
+            border-bottom: 3px solid transparent;
+            transition: all 0.2s ease;
+        }
+        .tab-btn.active {
+            border-bottom: 3px solid #2563eb;
+            color: #1e3a8a;
+            background-color: #eff6ff;
+            font-weight: 700;
+        }
+    </style>
+</head>
+<body class="text-slate-800">
+
+    <div class="max-w-7xl mx-auto px-4 py-8">
+        
+        <!-- Header Section -->
+        <header class="mb-6">
+            <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+                <div>
+                    <h1 class="text-2xl md:text-3xl font-bold text-slate-900 mb-2" id="mainTitle">
+                        🏭 แผนผังโรงงานน้ำดื่ม (10x20 เมตร)
+                    </h1>
+                    <p class="text-slate-600" id="mainDesc">
+                        จำลองการจัดสรรพื้นที่ตามสเกลจริง พร้อมระบบ <strong>คำนวณและยืดขยายขนาดห้องอัตโนมัติ</strong> เมื่อแก้ไขตัวเลข
+                    </p>
+                </div>
+                <div class="bg-blue-50 text-blue-700 px-4 py-3 rounded-lg text-sm font-medium border border-blue-100 flex-shrink-0 shadow-inner">
+                    <div class="mb-1">👆 <strong>คลิกห้อง</strong> เพื่อดูข้อกำหนด อย.</div>
+                    <div>✏️ <strong>แก้ตัวเลขสเกล</strong> (เช่น 6m x 4m) ผังและกราฟจะอัปเดตขนาดจริงทันที</div>
+                </div>
+            </div>
+        </header>
+
+        <!-- Layout Selector Tabs -->
+        <div class="flex mb-6 bg-white rounded-lg shadow-sm border border-slate-200 overflow-hidden">
+            <button onclick="switchLayout('10x20')" id="tab-10x20" class="tab-btn active flex-1 py-3 px-2 md:px-4 text-center font-medium text-slate-600 hover:bg-slate-50 focus:outline-none text-sm md:text-base">
+                💧 ขนาด 10x20m (น้ำดื่มล้วน)
+            </button>
+            <div class="w-px bg-slate-200"></div>
+            <button onclick="switchLayout('12x24')" id="tab-12x24" class="tab-btn flex-1 py-3 px-2 md:px-4 text-center font-medium text-slate-600 hover:bg-slate-50 focus:outline-none text-sm md:text-base">
+                🧪 ขนาด 12x24m (น้ำดื่ม + น้ำยา AB)
+            </button>
+        </div>
+
+        <!-- Main Content Area -->
+        <main class="grid grid-cols-1 lg:grid-cols-12 gap-8">
+            
+            <!-- Left Pane: Interactive Blueprint -->
+            <section class="lg:col-span-7 flex flex-col">
+                <div class="bg-white p-4 rounded-t-xl border border-slate-200 border-b-0 flex justify-between items-center flex-wrap gap-2">
+                    <h2 class="font-bold text-lg flex items-center">
+                        <span class="mr-2 text-xl">📐</span> <span id="blueprintTitle">Interactive Blueprint (10x20m)</span>
+                    </h2>
+                    <div class="flex gap-3 text-xs font-medium text-slate-500 flex-wrap" id="legendContainer">
+                        <!-- Legend dynamically updated -->
+                    </div>
+                </div>
+                
+                <div class="bg-slate-50 p-4 md:p-6 rounded-b-xl border border-slate-200 shadow-inner flex-grow overflow-x-auto relative">
+                    
+                    <!-- Container with Rulers -->
+                    <div class="flex flex-col min-w-[700px]">
+                        <!-- X Axis Ruler -->
+                        <div class="ruler-x" id="ruler-x"></div>
+                        
+                        <div class="flex">
+                            <!-- Y Axis Ruler -->
+                            <div class="ruler-y" id="ruler-y"></div>
+                            
+                            <!-- HTML/CSS Grid System for Blueprint -->
+                            <div class="blueprint-grid" id="blueprintGrid">
+                                <!-- Zones injected via JS -->
+                            </div>
+                        </div>
+                    </div>
+
+                </div>
+
+                <div class="mt-4 text-sm text-slate-500 bg-slate-100 p-3 rounded border border-slate-200" id="flowAlert">
+                    <!-- Flow Alert dynamically updated -->
+                </div>
+            </section>
+
+            <!-- Right Pane: Dashboard & Details -->
+            <section class="lg:col-span-5 flex flex-col gap-6">
+                
+                <!-- Chart Card -->
+                <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm transition-all duration-300">
+                    <h3 class="font-bold text-slate-800 mb-1">การจัดสรรพื้นที่ (Space Allocation)</h3>
+                    <p class="text-xs text-slate-500 mb-4" id="chartSubtitle">พื้นที่อาคารรวม 200 ตร.ม.</p>
+                    
+                    <!-- STRICT CHART CONTAINER -->
+                    <div class="chart-container">
+                        <canvas id="allocationChart"></canvas>
+                    </div>
+                </div>
+
+                <!-- Contextual Details Card -->
+                <div class="bg-white rounded-xl border border-slate-200 shadow-sm flex-grow flex flex-col overflow-hidden min-h-[420px]">
+                    <div id="detailHeader" class="p-4 bg-slate-800 text-white transition-colors duration-300">
+                        <h3 id="detailTitle" class="text-xl font-bold">รายละเอียดพื้นที่</h3>
+                        <p id="detailSubtitle" class="text-sm opacity-90 mt-1">คลิกที่แผนผังเพื่อดูรายละเอียด</p>
+                    </div>
+                    
+                    <div class="p-5 flex-grow overflow-y-auto custom-scrollbar relative">
+                        
+                        <!-- Placeholder State -->
+                        <div id="detailPlaceholder" class="absolute inset-0 flex flex-col items-center justify-center text-center p-6 bg-slate-50/80 z-10">
+                            <span class="text-4xl mb-3 opacity-50">👆</span>
+                            <p class="text-slate-500 font-medium">โปรดเลือกห้องจากแผนผังทางซ้าย<br>เพื่อตรวจสอบข้อกำหนด อย. และโครงสร้าง</p>
+                        </div>
+
+                        <!-- Active Data State -->
+                        <div id="detailContent" class="space-y-5 hidden">
+                            <!-- Desc -->
+                            <div>
+                                <h4 class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">ฟังก์ชันการใช้งาน</h4>
+                                <p id="dataDesc" class="text-slate-700 text-sm leading-relaxed"></p>
+                            </div>
+                            
+                            <!-- GMP / FDA Rules -->
+                            <div class="bg-orange-50 border-l-4 border-orange-400 p-3 rounded-r">
+                                <h4 class="text-sm font-bold text-orange-800 mb-1 flex items-center">
+                                    <span class="mr-1">⚠️</span> ข้อกำหนด อย. (GMP)
+                                </h4>
+                                <p id="dataGmp" class="text-orange-900 text-sm leading-relaxed"></p>
+                            </div>
+
+                            <!-- Structural / Equipment List -->
+                            <div>
+                                <h4 class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2 border-b pb-1">โครงสร้างและอุปกรณ์ที่จำเป็น</h4>
+                                <ul id="dataEquip" class="list-disc list-outside ml-4 text-sm text-slate-700 space-y-1">
+                                    <!-- List items injected here -->
+                                </ul>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+            </section>
+        </main>
+    </div>
+
+    <script>
+        /** =========================================
+         * DATA STRUCTURES
+         * ========================================= */
+        // Function to create fresh instances of data so tabs don't mess up base data if user edits heavily
+        const getLayout10x20 = () => [
+            { id: 'z1', name: 'สำนักงาน', scale: '5m x 4m', area: 20, gridArea: '1 / 1 / 5 / 6', color: '#e2e8f0', borderColor: '#94a3b8', desc: 'พื้นที่ส่วนหน้าสุดของอาคาร ใช้สำหรับติดต่อลูกค้า', gmp: 'แยกผนังทึบออกจากพื้นที่ผลิต', equip: ['โต๊ะทำงาน', 'ตู้โชว์สินค้า', 'ผนังเบา'] },
+            { id: 'z2', name: 'ห้องน้ำ & เปลี่ยนชุด', scale: '5m x 6m', area: 30, gridArea: '5 / 1 / 11 / 6', color: '#f8fafc', borderColor: '#cbd5e1', desc: 'พื้นที่เตรียมตัวของพนักงาน ประกอบด้วยล็อกเกอร์ ห้องน้ำ และจุดล้างมือ', gmp: 'ประตูห้องน้ำ "ห้ามเปิดตรง" สู่พื้นที่ผลิตโดยเด็ดขาด อ่างล้างมือต้องไม่ใช้มือสัมผัส', equip: ['ล็อกเกอร์', 'อ่างล้างมือเท้าเหยียบ', 'กระดาษเช็ดมือ'] },
+            { id: 'z3', name: 'สต็อกขวดเปล่า', scale: '5m x 4m', area: 20, gridArea: '1 / 6 / 5 / 11', color: '#fef3c7', borderColor: '#fcd34d', desc: 'พื้นที่สต็อกภาชนะเปล่า', gmp: 'พาเลทยกสูง 10 ซม. เว้นระยะผนัง 50 ซม.', equip: ['พาเลทพลาสติก', 'ม่านพลาสติกใส'], flowIndicator: { type: 'down', icon: '⬇' } },
+            { id: 'z4', name: 'ห้องล้างทำความสะอาด', scale: '5m x 6m', area: 30, gridArea: '5 / 6 / 11 / 11', color: '#ffedd5', borderColor: '#fdba74', desc: 'โซนเปียก สำหรับฉีดล้างขวดและถังน้ำ', gmp: 'พื้นเทลาดเอียงสู่รางระบายน้ำ ผนังกรุกระเบื้อง', equip: ['เครื่องล้างขวด', 'ตะแกรงดักขยะ'], flowIndicator: { type: 'right', icon: '➔' } },
+            { id: 'z5', name: 'ห้องระบบกรองน้ำ', scale: '4m x 4m', area: 16, gridArea: '1 / 11 / 5 / 15', color: '#dbeafe', borderColor: '#93c5fd', desc: 'ติดตั้งเครื่องสูบน้ำ ถังกรอง (RO/UV)', gmp: 'พื้นที่ควบคุม ท่อน้ำเป็น Food Grade', equip: ['เครื่องกรอง RO', 'ถังพักน้ำดิบ/น้ำดี'], flowIndicator: { type: 'down', icon: '⬇', color: '#3b82f6' } },
+            { id: 'z6', name: 'ห้องบรรจุ (Clean Room)', scale: '4m x 6m', area: 24, gridArea: '5 / 11 / 11 / 15', color: '#dcfce7', borderColor: '#86efac', desc: 'พื้นที่สะอาดระดับสูงสุด', gmp: 'ห้องปิดมิดชิด ระบบปรับอากาศ Positive Pressure', equip: ['เครื่องบรรจุหัวจ่ายสแตนเลส', 'เครื่องอบฟิล์มหด'], flowIndicator: { type: 'right', icon: '➔' } },
+            { id: 'z7', name: 'สต็อกพร้อมจำหน่าย', scale: '6m x 10m', area: 60, gridArea: '1 / 15 / 11 / 21', color: '#f3f4f6', borderColor: '#d1d5db', desc: 'จัดเก็บน้ำดื่มรอขนส่ง', gmp: 'จัดเก็บบนพาเลท ทำระบบ FIFO', equip: ['พาเลทพลาสติก', 'รถลากพาเลท'] }
+        ];
+
+        const getLayout12x24 = () => [
+            { id: 'z2_1', name: 'สำนักงานรวม', scale: '6m x 4m', area: 24, gridArea: '1 / 1 / 5 / 7', color: '#e2e8f0', borderColor: '#94a3b8', desc: 'พื้นที่เอกสารส่วนกลาง', gmp: 'พนักงานเอกสารห้ามเดินผ่านเข้าพื้นที่ผลิตโดยตรง', equip: ['โต๊ะทำงาน', 'ตู้เอกสาร'] },
+            { id: 'z2_2', name: 'เปลี่ยนชุด & สุขาภิบาล', scale: '6m x 8m', area: 48, gridArea: '5 / 1 / 13 / 7', color: '#f8fafc', borderColor: '#cbd5e1', desc: 'แบ่งล็อกเกอร์ชุด PPE แยกสี', gmp: 'ป้องกันการปนเปื้อนข้าม ห้ามใช้ชุดคลุมข้ามสายการผลิต', equip: ['ล็อกเกอร์แยกโซน', 'อ่างล้างตาฉุกเฉิน'] },
+            { id: 'z2_3', name: 'ล้างภาชนะ (น้ำดื่ม)', scale: '6m x 5m', area: 30, gridArea: '1 / 7 / 6 / 13', color: '#ffedd5', borderColor: '#fdba74', desc: 'ทำความสะอาดสำหรับผลิตน้ำดื่ม', gmp: 'ผนังทึบแยกโซนเคมีเด็ดขาด', equip: ['เครื่องล้างขวดน้ำดื่ม'], flowIndicator: { type: 'down', icon: '⬇' } },
+            { id: 'z2_4', name: 'บรรจุ (น้ำดื่ม)', scale: '6m x 7m', area: 42, gridArea: '6 / 7 / 13 / 13', color: '#dcfce7', borderColor: '#86efac', desc: 'Clean Room ผลิตน้ำดื่ม', gmp: 'แอร์แยกอิสระจากเคมี', equip: ['เครื่องกรอง RO', 'เครื่องบรรจุน้ำดื่ม'], flowIndicator: { type: 'right', icon: '➔' } },
+            { id: 'z2_5', name: 'ผสมเคมี AB', scale: '6m x 6m', area: 36, gridArea: '1 / 13 / 7 / 19', color: '#f3e8ff', borderColor: '#d8b4fe', desc: 'พื้นที่ผสมน้ำยา AB', gmp: 'ระบบดูดอากาศแยก และใช้ Negative Pressure', equip: ['ถังกวนทนกรด-ด่าง', 'ชุดฝักบัวฉุกเฉิน'], flowIndicator: { type: 'down', icon: '⬇', color: '#9333ea' } },
+            { id: 'z2_6', name: 'บรรจุ (น้ำยา AB)', scale: '6m x 6m', area: 36, gridArea: '7 / 13 / 13 / 19', color: '#fce7f3', borderColor: '#f9a8d4', desc: 'บรรจุน้ำยา AB สำหรับเครื่องมือแพทย์', gmp: 'อุปกรณ์ต้องทนการกัดกร่อน ห้ามใช้ร่วมฝั่งน้ำดื่ม', equip: ['เครื่องบรรจุทนเคมี', 'ระบบดูดไอระเหย'], flowIndicator: { type: 'right', icon: '➔', color: '#ec4899' } },
+            { id: 'z2_7', name: 'คลังสินค้าแยกโซน', scale: '6m x 12m', area: 72, gridArea: '1 / 19 / 13 / 25', color: '#f3f4f6', borderColor: '#d1d5db', desc: 'แบ่งโซนซ้าย-ขวา ชัดเจน', gmp: 'ตีเส้นแบ่งเขต ป้ายบ่งชี้ ห้ามวางปะปนกัน', equip: ['พาเลทแบ่งสี', 'ป้ายบ่งชี้โซน'] }
+        ];
+
+        /** =========================================
+         * STATE MANAGEMENT
+         * ========================================= */
+        let currentLayout = '10x20';
+        let currentData = getLayout10x20();
+        let totalArea = 200;
+        let allocationChart;
+        let activeZoneIndex = -1; // Track active selection
+
+        document.addEventListener('DOMContentLoaded', () => {
+            initChart();
+            switchLayout('10x20', true); // Initial render
+        });
+
+        function switchLayout(size, isInitial = false) {
+            if (currentLayout === size && !isInitial) return; 
+            
+            currentLayout = size;
+            activeZoneIndex = -1; // Reset selection on switch
+            
+            // UI Switch Updates
+            document.getElementById('tab-10x20').classList.toggle('active', size === '10x20');
+            document.getElementById('tab-12x24').classList.toggle('active', size === '12x24');
+            
+            const legendContainer = document.getElementById('legendContainer');
+            const alertBox = document.getElementById('flowAlert');
+
+            if (size === '10x20') {
+                currentData = getLayout10x20();
+                totalArea = 200;
+                document.getElementById('mainTitle').textContent = '🏭 แผนผังโรงงานน้ำดื่ม (10x20 เมตร)';
+                document.getElementById('blueprintTitle').textContent = 'Interactive Blueprint (10x20m)';
+                document.getElementById('chartSubtitle').textContent = 'พื้นที่อาคารรวม 200 ตร.ม.';
+                legendContainer.innerHTML = `<span class="flex items-center"><div class="w-3 h-3 rounded bg-amber-100 border border-amber-300 mr-1"></div> โซนทั่วไป</span><span class="flex items-center"><div class="w-3 h-3 rounded bg-green-100 border border-green-300 mr-1"></div> โซนสะอาด (น้ำดื่ม)</span>`;
+                alertBox.innerHTML = `<strong>ทิศทางการไหล (Flow):</strong> สีแดง <span class="text-red-500 font-bold">➔</span> ขวด, สีน้ำเงิน <span class="text-blue-500 font-bold">⬇</span> ระบบน้ำ ห้ามไหลย้อนกลับ`;
+            } else {
+                currentData = getLayout12x24();
+                totalArea = 288;
+                document.getElementById('mainTitle').innerHTML = '🏭 แผนผังโรงงานผลิตร่วม <span class="text-blue-600">(น้ำ)</span> & <span class="text-purple-600">(น้ำยา AB)</span> (12x24m)';
+                document.getElementById('blueprintTitle').textContent = 'Co-manufacturing Blueprint (12x24m)';
+                document.getElementById('chartSubtitle').textContent = 'พื้นที่อาคารรวม 288 ตร.ม.';
+                legendContainer.innerHTML = `<span class="flex items-center"><div class="w-3 h-3 rounded bg-slate-100 border border-slate-300 mr-1"></div> โซนส่วนกลาง</span><span class="flex items-center"><div class="w-3 h-3 rounded bg-green-100 border border-green-300 mr-1"></div> น้ำดื่ม</span><span class="flex items-center"><div class="w-3 h-3 rounded bg-fuchsia-100 border border-fuchsia-300 mr-1"></div> น้ำยา AB</span>`;
+                alertBox.innerHTML = `<strong>มาตรการแยกส่วน:</strong> พื้นที่อาหารและเคมีต้องมีผนังกั้นทึบ ห้ามใช้แอร์ร่วมกัน สายการผลิต <span class="text-purple-600 font-bold">⬇➔</span> แยกไลน์ชัดเจนป้องกัน Cross-contamination`;
+            }
+
+            renderLayout();
+            updateChart();
+
+            // Reset Details Panel
+            document.getElementById('detailPlaceholder').classList.remove('hidden');
+            document.getElementById('detailContent').classList.add('hidden');
+            document.getElementById('detailHeader').style.backgroundColor = '#1e293b'; 
+            document.getElementById('detailHeader').style.color = 'white'; 
+            document.getElementById('detailTitle').textContent = 'รายละเอียดพื้นที่';
+            document.getElementById('detailSubtitle').textContent = 'คลิกที่แผนผังเพื่อดูรายละเอียด';
+        }
+
+        function renderLayout() {
+            const gridContainer = document.getElementById('blueprintGrid');
+            const rulerX = document.getElementById('ruler-x');
+            const rulerY = document.getElementById('ruler-y');
+
+            if(currentLayout === '12x24') {
+                gridContainer.classList.add('mixed-layout');
+                gridContainer.style.gridTemplateColumns = 'repeat(24, minmax(0, 1fr))';
+                gridContainer.style.gridTemplateRows = 'repeat(12, minmax(0, 1fr))';
+                rulerX.innerHTML = `<span class="ruler-tick">0m</span><span class="ruler-tick">6m</span><span class="ruler-tick">12m</span><span class="ruler-tick">18m</span><span class="ruler-tick">24m (ความลึก)</span>`;
+                rulerY.innerHTML = `<span class="ruler-tick">0m</span><span class="ruler-tick">6m</span><span class="ruler-tick" style="transform: rotate(-90deg); transform-origin: left bottom; white-space: nowrap; margin-top: 20px;">(หน้ากว้าง)</span><span class="ruler-tick">12m</span>`;
+            } else {
+                gridContainer.classList.remove('mixed-layout');
+                gridContainer.style.gridTemplateColumns = 'repeat(20, minmax(0, 1fr))';
+                gridContainer.style.gridTemplateRows = 'repeat(10, minmax(0, 1fr))';
+                rulerX.innerHTML = `<span class="ruler-tick">0m</span><span class="ruler-tick">5m</span><span class="ruler-tick">10m</span><span class="ruler-tick">15m</span><span class="ruler-tick">20m (ความลึก)</span>`;
+                rulerY.innerHTML = `<span class="ruler-tick">0m</span><span class="ruler-tick">5m</span><span class="ruler-tick" style="transform: rotate(-90deg); transform-origin: left bottom; white-space: nowrap; margin-top: 10px;">(หน้ากว้าง)</span><span class="ruler-tick">10m</span>`;
+            }
+
+            gridContainer.innerHTML = '';
+            
+            currentData.forEach((zone, index) => {
+                const el = document.createElement('div');
+                el.className = 'zone border-2';
+                el.id = zone.id;
+                el.style.gridArea = zone.gridArea;
+                el.style.backgroundColor = zone.color;
+                el.style.borderColor = zone.borderColor;
+                if(activeZoneIndex === index) el.classList.add('active');
+                
+                // Editable Title
+                const titleSpan = document.createElement('span');
+                titleSpan.className = `zone-title editable-text text-[${zone.borderColor}]`;
+                titleSpan.contentEditable = true;
+                titleSpan.spellcheck = false;
+                titleSpan.textContent = zone.name;
+
+                // Editable Scale Dimension
+                const scaleSpan = document.createElement('span');
+                scaleSpan.className = 'zone-scale editable-text';
+                scaleSpan.contentEditable = true;
+                scaleSpan.spellcheck = false;
+                scaleSpan.textContent = zone.scale;
+
+                // Area Text
+                const sqmSpan = document.createElement('span');
+                sqmSpan.className = 'zone-sqm font-bold text-slate-600';
+                sqmSpan.textContent = `${zone.area} ตร.ม.`;
+
+                // Handle Enter Key
+                [titleSpan, scaleSpan].forEach(element => {
+                    element.addEventListener('keydown', (e) => {
+                        if (e.key === 'Enter') { e.preventDefault(); element.blur(); }
+                    });
+                });
+
+                // Title Edit Logic
+                titleSpan.addEventListener('input', (e) => {
+                    currentData[index].name = e.target.textContent;
+                    updateChart();
+                    if(activeZoneIndex === index) document.getElementById('detailTitle').textContent = e.target.textContent;
+                });
+
+                // DYNAMIC RESCALING LOGIC (The Core Feature)
+                scaleSpan.addEventListener('input', (e) => {
+                    const newText = e.target.textContent;
+                    currentData[index].scale = newText;
+                    
+                    // Regex to find two numbers (e.g. "6m x 5m" -> 6 and 5)
+                    const nums = newText.match(/\d+(\.\d+)?/g);
+                    if (nums && nums.length >= 2 && /[xX*ม]/.test(newText)) {
+                        const w = parseFloat(nums[0]);
+                        const h = parseFloat(nums[1]);
+                        
+                        if (w > 0 && h > 0) {
+                            const newArea = Math.round(w * h * 100) / 100;
+                            currentData[index].area = newArea;
+                            
+                            // Re-calculate Grid Area
+                            const parts = currentData[index].gridArea.split('/').map(s => parseInt(s.trim()));
+                            const rStart = parts[0];
+                            const cStart = parts[1];
+                            
+                            const maxCols = currentLayout === '10x20' ? 20 : 24;
+                            const maxRows = currentLayout === '10x20' ? 10 : 12;
+                            
+                            // Calculate new row/col ends, but constrain to building perimeter
+                            let cEnd = cStart + Math.round(w);
+                            let rEnd = rStart + Math.round(h);
+                            if (cEnd > maxCols + 1) cEnd = maxCols + 1;
+                            if (rEnd > maxRows + 1) rEnd = maxRows + 1;
+                            
+                            // Apply visual layout updates
+                            currentData[index].gridArea = `${rStart} / ${cStart} / ${rEnd} / ${cEnd}`;
+                            el.style.gridArea = currentData[index].gridArea;
+                            sqmSpan.textContent = `${newArea} ตร.ม.`;
+                            
+                            // Trigger pulse effect to show update happened
+                            sqmSpan.classList.add('text-blue-600', 'scale-110');
+                            setTimeout(() => sqmSpan.classList.remove('text-blue-600', 'scale-110'), 300);
+
+                            updateChart(); // Sync chart
+                            
+                            if(activeZoneIndex === index) {
+                                document.getElementById('detailSubtitle').textContent = `ขนาด ${newText} = ${newArea} ตารางเมตร (${Math.round((newArea/totalArea)*100)}% ของพื้นที่อาคาร)`;
+                            }
+                        }
+                    }
+                });
+
+                el.appendChild(titleSpan);
+                el.appendChild(scaleSpan);
+                el.appendChild(sqmSpan);
+
+                // Add Flow Arrows
+                if (zone.flowIndicator) {
+                    const arrowDiv = document.createElement('div');
+                    arrowDiv.className = `flow-arrow ${zone.flowIndicator.type === 'right' ? 'arrow-right' : 'arrow-down'}`;
+                    if(zone.flowIndicator.color) arrowDiv.style.color = zone.flowIndicator.color;
+                    arrowDiv.innerHTML = zone.flowIndicator.icon;
+                    el.appendChild(arrowDiv);
+                }
+
+                // Selection Logic
+                el.addEventListener('click', (e) => {
+                    if(e.target.isContentEditable) return; 
+                    handleZoneSelection(index);
+                });
+                
+                gridContainer.appendChild(el);
+            });
+        }
+
+        function initChart() {
+            const ctx = document.getElementById('allocationChart').getContext('2d');
+            allocationChart = new Chart(ctx, {
+                type: 'doughnut',
+                data: {
+                    labels: currentData.map(d => d.name),
+                    datasets: [{
+                        data: currentData.map(d => d.area),
+                        backgroundColor: currentData.map(d => d.color),
+                        borderColor: currentData.map(d => d.borderColor),
+                        borderWidth: 1,
+                        hoverOffset: 6
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    cutout: '55%',
+                    animation: { duration: 400 }, // Snappy animation for live edits
+                    plugins: {
+                        legend: { position: 'right', labels: { font: { family: "'Prompt', sans-serif", size: 10 }, usePointStyle: true, boxWidth: 6, padding: 10 } },
+                        tooltip: {
+                            callbacks: {
+                                label: function(context) {
+                                    const val = context.raw;
+                                    const percent = Math.round((val / totalArea) * 100);
+                                    return ` พื้นที่: ${val} ตร.ม. (≈ ${percent}% ของอาคาร)`;
+                                }
+                            },
+                            titleFont: { family: "'Prompt', sans-serif" },
+                            bodyFont: { family: "'Prompt', sans-serif" }
+                        }
+                    }
+                }
+            });
+        }
+
+        // Universal Chart Updater ensuring active state styling remains
+        function updateChart() {
+            allocationChart.data.labels = currentData.map(d => d.name);
+            allocationChart.data.datasets[0].data = currentData.map(d => d.area);
+            allocationChart.data.datasets[0].backgroundColor = currentData.map((d, i) => i === activeZoneIndex ? modifyColorAlpha(d.color, 1) : modifyColorAlpha(d.color, activeZoneIndex === -1 ? 1 : 0.4));
+            allocationChart.data.datasets[0].borderColor = currentData.map((d, i) => i === activeZoneIndex ? '#1e293b' : modifyColorAlpha(d.borderColor, activeZoneIndex === -1 ? 1 : 0.2));
+            allocationChart.data.datasets[0].borderWidth = currentData.map((d, i) => i === activeZoneIndex ? 3 : 1); 
+            allocationChart.update();
+        }
+
+        function handleZoneSelection(dataIndex) {
+            activeZoneIndex = dataIndex;
+            const selectedZone = currentData[dataIndex];
+
+            // Update UI Active Classes
+            document.querySelectorAll('.zone').forEach((el, i) => {
+                if(i === dataIndex) el.classList.add('active');
+                else el.classList.remove('active');
+            });
+
+            // Update Chart Highlights
+            updateChart();
+
+            // Detail Panel Update
+            document.getElementById('detailPlaceholder').classList.add('hidden');
+            document.getElementById('detailContent').classList.remove('hidden');
+            
+            document.getElementById('detailHeader').style.backgroundColor = selectedZone.borderColor;
+            document.getElementById('detailHeader').style.color = '#0f172a';
+            
+            document.getElementById('detailTitle').textContent = selectedZone.name;
+            document.getElementById('detailSubtitle').textContent = `ขนาด ${selectedZone.scale} = ${selectedZone.area} ตารางเมตร (${Math.round((selectedZone.area/totalArea)*100)}% ของพื้นที่อาคาร)`;
+            
+            document.getElementById('dataDesc').textContent = selectedZone.desc;
+            document.getElementById('dataGmp').innerHTML = selectedZone.gmp;
+            
+            const equipList = document.getElementById('dataEquip');
+            equipList.innerHTML = '';
+            selectedZone.equip.forEach(item => {
+                const li = document.createElement('li');
+                li.textContent = item;
+                equipList.appendChild(li);
+            });
+        }
+
+        function modifyColorAlpha(hexCode, opacity) {
+            let alphaHex = Math.round(opacity * 255).toString(16);
+            if (alphaHex.length === 1) alphaHex = "0" + alphaHex;
+            return hexCode + alphaHex;
+        }
+
+    </script>
+</body>
+</html>
